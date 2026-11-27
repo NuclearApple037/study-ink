@@ -155,6 +155,8 @@ svg.i{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .zoomchip{position:absolute;left:calc(12px + env(safe-area-inset-left,0px));bottom:calc(12px + env(safe-area-inset-bottom,0px));height:32px;padding:0 12px;border-radius:999px;border:1px solid var(--line);background:var(--surface);color:var(--muted);font-size:12.5px;font-weight:600;font-variant-numeric:tabular-nums;z-index:5;box-shadow:0 1px 3px rgba(0,0,0,.1)}
 .diag{position:absolute;right:calc(12px + env(safe-area-inset-right,0px));bottom:calc(12px + env(safe-area-inset-bottom,0px));z-index:5;width:240px;padding:12px 14px;border-radius:12px;background:var(--surface);border:1px solid var(--line);box-shadow:var(--shadow);font-size:13px;line-height:1.6;font-variant-numeric:tabular-nums;pointer-events:none}
 .diag b{font-weight:600}
+.dglog-title{margin-top:8px;font-size:11.5px;color:var(--muted)}
+.dglog{font:11.5px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre;color:var(--fg)}
 .diag .bar{height:8px;border-radius:4px;background:var(--surface-2);overflow:hidden;margin:6px 0 4px}
 .diag .bar i{display:block;height:100%;width:0;background:var(--accent)}
 .diag .verdict{margin-top:6px;font-weight:600}
@@ -387,6 +389,8 @@ html.pen-hover,html.pen-hover *{cursor:none!important}
         <div>버튼: <b id="dgBtn">-</b> · 기울기: <b id="dgTilt">-</b></div>
         <div>초당 입력: <b id="dgRate">-</b> · 보정: <b id="dgCor">-</b></div>
         <div class="verdict" id="dgVerdict">약하게, 세게 번갈아 그어 보세요</div>
+        <div class="dglog-title">최근 신호 (S펜 버튼 확인용)</div>
+        <div class="dglog" id="dgLog">-</div>
       </div>
       <textarea id="textEditor" hidden spellcheck="false" aria-label="텍스트 입력"></textarea>
       <div class="cfloat" id="cfloat" hidden>
@@ -1171,6 +1175,7 @@ live.addEventListener('pointerup', onUp);
 live.addEventListener('pointercancel', onCancel);
 live.addEventListener('pointerleave', e => { if (e.pointerType !== 'touch' && !ink) { hoverPt = null; hoverPen = false; requestLive(); } });
 stage.addEventListener('contextmenu', e => e.preventDefault());
+document.addEventListener('selectstart', e => { if (penDownId !== null && e.target && e.target.closest && (e.target.closest('#stage') || e.target.closest('#cfloat'))) e.preventDefault(); }, true);
 stage.addEventListener('wheel', e => {
   e.preventDefault(); stopInertia();
   if (e.ctrlKey || e.metaKey) { const [sx, sy] = localPt(e); zoomAt(sx, sy, Math.exp(-e.deltaY * 0.01)); }
@@ -1180,12 +1185,38 @@ function zoomAt(sx, sy, f) { const [wx, wy] = toWorld(sx, sy); view.s = clamp(vi
 
 /* S펜 버튼: 사용자가 고른 동작으로 바꾼다. 지우개 끝(지원 펜)은 항상 지우개 */
 const PEN_BTN_ACTIONS = [['eraser', '지우개'], ['partial', '부분 지우개'], ['lasso', '올가미'], ['hl', '형광펜'], ['undo', '실행 취소'], ['none', '사용 안 함']];
+/* 기기·브라우저마다 S펜 버튼 신호가 다르다: 버튼 값 2(표준), 4·8·16, 또는 크롬이 '오른쪽 클릭(contextmenu)'으로 바꿔 보내는 경우까지 모두 버튼으로 본다 */
+let penBtnLatch = false, penDownId = null, lastPenEvt = null;
 function penBtnAction(e) {
   if (e.pointerType === 'pen' && ((e.buttons & 32) || e.button === 5)) return 'eraser';
   if (e.pointerType === 'mouse' && (e.button === 2 || (e.buttons & 2))) return 'eraser';
-  if (e.pointerType === 'pen' && ((e.buttons & 2) || e.button === 2)) { const a = settings.penBtn || 'eraser'; return a === 'none' ? null : a; }
+  if (e.pointerType === 'pen' && ((e.buttons & 30) || e.button === 1 || e.button === 2 || e.button === 3 || e.button === 4 || (penBtnLatch && e.pointerId === penDownId))) {
+    const a = settings.penBtn || 'eraser'; return a === 'none' ? null : a;
+  }
   return null;
 }
+document.addEventListener('pointerdown', e => { if (e.pointerType === 'pen') { penDownId = e.pointerId; penBtnLatch = false; lastPenEvt = e; } diagLog('down', e); }, true);
+document.addEventListener('pointermove', e => { if (e.pointerType === 'pen') { if (e.buttons) lastPenEvt = e; if (diagLog.lastBs !== e.buttons) diagLog('move', e); diagLog.lastBs = e.buttons; } }, true);
+const penUpReset = e => { diagLog(e.type === 'pointercancel' ? 'cancel' : 'up', e); if (e.pointerType === 'pen' && e.pointerId === penDownId) { penDownId = null; penBtnLatch = false; } };
+document.addEventListener('pointerup', penUpReset, true);
+document.addEventListener('pointercancel', penUpReset, true);
+document.addEventListener('auxclick', e => diagLog('auxclick', e), true);
+document.addEventListener('contextmenu', e => {
+  diagLog('contextmenu', e);
+  const inApp = e.target && e.target.closest && (e.target.closest('#stage') || e.target.closest('#cfloat'));
+  if (penDownId !== null || inApp) e.preventDefault();
+  if (penDownId === null || !settings.penBtn || settings.penBtn === 'none') return;
+  penBtnLatch = true;   // 펜을 뗄 때까지 버튼이 눌린 것으로 처리
+  if (ink && ink.ptype === 'pen' && !ink.btn && lastPenEvt) {
+    const act = penBtnAction(lastPenEvt);
+    if (act === 'undo') { if (ink.t) txCommit(ink.t); ink = { pid: lastPenEvt.pointerId, ptype: 'pen', tool: 'none', btn: true }; undo(); toast('실행 취소'); requestLive(); }
+    else if (act && act !== ink.tool) switchInkForButton(lastPenEvt);
+  } else if (cfInk && !cfInk.btn && lastPenEvt) {
+    const act = penBtnAction(lastPenEvt);
+    if (act === 'undo') { cfInk = { id: cfInk.id, noop: true }; cfUndo(); }
+    else if ((act === 'eraser' || act === 'partial') && cfInk.kind) { const s0 = cfInk; clearTimeout(s0.holdT); cfInk = { id: s0.id, side: s0.side, erase: true, mode: act, btn: true, last: cfCardPt(lastPenEvt) }; if (s0.pts.length / 3 > 8) cfCommitStroke(s0, false); else cfDrawInk(); }
+  }
+}, true);
 function isEraseButton(e) { const a = penBtnAction(e); return a === 'eraser' || a === 'partial'; }
 
 function onDown(e) {
@@ -2094,6 +2125,13 @@ $('#aiCopy').onclick = async () => { try { await navigator.clipboard.writeText(a
    ========================================================== */
 const diag = { min: 1, max: 0, n: 0, distinct: new Set(), times: [], last: null, raf: false };
 function diagReset() { diag.min = 1; diag.max = 0; diag.n = 0; diag.distinct = new Set(); diag.times = []; diag.last = null; $('#diag').hidden = !settings.penDiag; if (settings.penDiag) diagPaint(); }
+const diagLines = [];
+function diagLog(type, e) {
+  if (!settings.penDiag) return;
+  diagLines.push(`${type.padEnd(11)} ${(e.pointerType || '-').padEnd(5)} button ${String(e.button).padStart(2)}  buttons ${e.buttons}`);
+  while (diagLines.length > 6) diagLines.shift();
+  const box = document.getElementById('dgLog'); if (box) box.textContent = diagLines.join('\n');
+}
 function diagEvent(e, isDown) {
   if (!settings.penDiag) return;
   const list = e.getCoalescedEvents ? e.getCoalescedEvents() : null;
