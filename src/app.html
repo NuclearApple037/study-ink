@@ -317,6 +317,8 @@ svg.i{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .calib-target::before{left:50%;top:-12px;bottom:-12px;width:2px;margin-left:-1px}
 .calib-target::after{top:50%;left:-12px;right:-12px;height:2px;margin-top:-1px}
 .calib-dot{position:absolute;width:8px;height:8px;margin:-4px 0 0 -4px;border-radius:50%;background:var(--danger);pointer-events:none}
+/* S펜을 띄우면 크롬이 그리는 화살표를 숨긴다 (대신 펜 굵기 점을 보여 줌) */
+html.pen-hover,html.pen-hover *{cursor:none!important}
 @media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}
 </style>
 
@@ -1121,6 +1123,9 @@ function waitImages(list) { return Promise.all(list.filter(o => o.t === 'i').map
    입력: 펜 / 손가락 / 마우스
    ========================================================== */
 let ink = null;                // 진행 중인 펜 동작
+let hoverPen = false;          // 펜이 화면 위에 떠 있는지
+document.addEventListener('pointermove', e => { const pen = e.pointerType === 'pen'; if (document.documentElement.classList.contains('pen-hover') !== pen && e.pointerType !== 'touch') document.documentElement.classList.toggle('pen-hover', pen); }, true);
+document.addEventListener('pointerdown', e => { if (e.pointerType === 'pen') document.documentElement.classList.add('pen-hover'); else if (e.pointerType === 'mouse') document.documentElement.classList.remove('pen-hover'); }, true);
 const touches = new Map();     // 손가락 포인터
 let gesture = null, touchSession = null, inertia = null, lastPenTime = 0, hoverPt = null;
 const toWorld = (sx, sy) => [(sx - view.tx) / view.s, (sy - view.ty) / view.s];
@@ -1164,7 +1169,7 @@ if ('onpointerrawupdate' in window) live.addEventListener('pointerrawupdate', e 
 });
 live.addEventListener('pointerup', onUp);
 live.addEventListener('pointercancel', onCancel);
-live.addEventListener('pointerleave', e => { if (e.pointerType !== 'touch' && !ink) { hoverPt = null; requestLive(); } });
+live.addEventListener('pointerleave', e => { if (e.pointerType !== 'touch' && !ink) { hoverPt = null; hoverPen = false; requestLive(); } });
 stage.addEventListener('contextmenu', e => e.preventDefault());
 stage.addEventListener('wheel', e => {
   e.preventDefault(); stopInertia();
@@ -1222,7 +1227,9 @@ function onMove(e) {
     requestLive(); return;
   }
   if (touches.has(e.pointerId)) { const [x, y] = localPt(e); touches.set(e.pointerId, { x, y }); if (gesture) gestureMove(); return; }
-  if (e.pointerType !== 'touch' && !e.buttons && (settings.tool === 'eraser' || settings.penDiag)) { hoverPt = localPt(e); requestLive(); }
+  if (e.pointerType === 'mouse' && hoverPen) { hoverPen = false; hoverPt = null; requestLive(); }
+  if (e.pointerType === 'pen' && !e.buttons) { hoverPt = localPt(e); hoverPen = true; requestLive(); }
+  else if (e.pointerType !== 'touch' && !e.buttons && (settings.tool === 'eraser' || settings.penDiag)) { hoverPt = localPt(e); hoverPen = false; requestLive(); }
 }
 function onUp(e) {
   if (ink && e.pointerId === ink.pid) { inkUp(e); return; }
@@ -1414,6 +1421,11 @@ function drawLive() {
   const pal = palette(), s = view.s;
   const showEraser = (ink && ink.tool === 'eraser') || (!ink && hoverPt && settings.tool === 'eraser');
   if (showEraser && hoverPt) { const r = settings.eraserW * s; c.beginPath(); c.arc(hoverPt[0], hoverPt[1], Math.max(r, 3), 0, Math.PI * 2); c.lineWidth = 1.5; c.strokeStyle = pal.dark ? 'rgba(255,255,255,.7)' : 'rgba(20,30,50,.6)'; c.stroke(); c.fillStyle = pal.dark ? 'rgba(255,255,255,.08)' : 'rgba(20,30,50,.06)'; c.fill(); }
+  if (!ink && hoverPt && hoverPen && !showEraser && (settings.tool === 'pen' || settings.tool === 'hl')) {
+    const isHl = settings.tool === 'hl', r = Math.max(2.4, (isHl ? settings.hlW / 2 : (settings.penW[settings.penType] || 2.2) * 0.55) * s);
+    c.beginPath(); c.arc(hoverPt[0], hoverPt[1], r, 0, Math.PI * 2);
+    c.globalAlpha = isHl ? 0.45 : 0.75; c.fillStyle = isHl ? pal.hl(settings.hlColor) : pal.ink(settings.penColor); c.fill(); c.globalAlpha = 1;
+  }
   if (settings.penDiag && hoverPt && !showEraser) { const [hx, hy] = hoverPt; c.strokeStyle = '#e0342b'; c.lineWidth = 1.5; c.beginPath(); c.moveTo(hx - 14, hy); c.lineTo(hx + 14, hy); c.moveTo(hx, hy - 14); c.lineTo(hx, hy + 14); c.stroke(); c.beginPath(); c.arc(hx, hy, 5, 0, Math.PI * 2); c.stroke(); }
   if (!ink) return;
   c.setTransform(dpr * s, 0, 0, dpr * s, dpr * view.tx, dpr * view.ty);
