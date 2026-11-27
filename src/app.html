@@ -450,6 +450,7 @@ html.pen-hover,html.pen-hover *{cursor:none!important}
   <button class="menu-item" id="restoreBtn"><svg class="i" viewBox="0 0 24 24"><path d="M12 15V4M7 9l5-5 5 5M5 20h14"/></svg><span>백업 파일 불러오기</span></button>
   <div class="pop-sep"></div>
   <button class="menu-item" id="aiKeyBtn"><svg class="i" viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg><span>AI 설정<small id="aiKeyState">API 키</small></span></button>
+  <div class="pop-hint" id="buildInfo" style="padding-top:6px"></div>
 </div>
 
 <div class="popover" id="cardMenu" hidden>
@@ -2333,7 +2334,7 @@ document.addEventListener('pointerdown', e => { if (openPop && !openPop.contains
 for (const id of ['editorMoreBtn', 'insertBtn', 'homeMoreBtn']) $('#' + id).dataset.popbtn = '1';
 $('#editorMoreBtn').onclick = e => { if (openPop === $('#editorMenu')) return closePopovers(); syncEditorMenu(); showPopover($('#editorMenu'), e.currentTarget); };
 $('#insertBtn').onclick = e => { if (openPop === $('#insertMenu')) return closePopovers(); showPopover($('#insertMenu'), e.currentTarget); };
-$('#homeMoreBtn').onclick = e => { if (openPop === $('#homeMenu')) return closePopovers(); showPopover($('#homeMenu'), e.currentTarget); };
+$('#homeMoreBtn').onclick = e => { if (openPop === $('#homeMenu')) return closePopovers(); $('#buildInfo').textContent = '앱 버전 ' + (window.STUDY_INK_BUILD ? String(window.STUDY_INK_BUILD).slice(0, 7) : (window.claude ? 'claude.ai' : '개발용')); showPopover($('#homeMenu'), e.currentTarget); };
 function syncEditorMenu() {
   buildPaperMenu();
   buildPenBtnRow(); $('#optScribble').checked = settings.scribble; $('#optShape').checked = settings.shapeHold; $('#optTap').checked = settings.tapUndo; $('#optFinger').checked = settings.fingerDraw; $('#optDiag').checked = settings.penDiag; calibStateText();
