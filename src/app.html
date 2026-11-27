@@ -904,7 +904,9 @@ function redo() { closeTextEditor(); const op = redoStack.pop(); if (!op) return
    ========================================================== */
 const stage = $('#stage'), cv = $('#cv'), live = $('#live');
 const ctx = cv.getContext('2d', { alpha: false });
-let lctx; try { lctx = live.getContext('2d', { desynchronized: true }); } catch (e) { lctx = null; } if (!lctx) lctx = live.getContext('2d');
+/* 투명한 미리보기 캔버스는 desynchronized(저지연 오버레이)를 쓰지 않는다:
+   안드로이드 크롬에서 독립 실행하면 투명 부분이 검게 칠해져 노트 전체를 가린다 */
+const lctx = live.getContext('2d');
 let dpr = 1, stageRect = { left: 0, top: 0 };
 const view = { s: 1, tx: 0, ty: 0, vw: 1, vh: 1 };
 const TOP_GAP = 72;
