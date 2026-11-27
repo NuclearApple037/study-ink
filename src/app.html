@@ -2526,14 +2526,34 @@ function saveCardInk(m, c, ink) {
 }
 const inkColorUI = c => (INK[c] || INK.k)[uiIsDark() ? 1 : 0];
 function inkFit(w, h) { const sc = Math.min(w / CW, h / CH); return { sc, ox: (w - CW * sc) / 2, oy: (h - CH * sc) / 2 }; }
-function drawInk(cv, strokes, live) {
+function drawInk(cv, strokes, live, opt) {
   const w = cv.clientWidth, h = cv.clientHeight; if (!w || !h) return;
   const d = Math.min(devicePixelRatio || 1, 3);
   if (cv.width !== Math.round(w * d) || cv.height !== Math.round(h * d)) { cv.width = Math.round(w * d); cv.height = Math.round(h * d); }
   const x = cv.getContext('2d'); x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, cv.width, cv.height);
   const f = inkFit(w, h); x.setTransform(d * f.sc, 0, 0, d * f.sc, d * f.ox, d * f.oy);
-  for (const o of strokes || []) fillPen(x, o.path, o.pt, inkColorUI(o.c), o.ap);
-  if (live) fillPen(x, penPath(live.pts, live.w, live.pt, 0), live.pt, inkColorUI(live.c), 0.55);
+  const sel = opt && opt.sel, off = opt && opt.off;
+  for (const pass of [0, 1]) for (const o of strokes || []) {
+    if ((o.k === 'hl') !== (pass === 0)) continue;
+    const moved = sel && off && sel.has(o);
+    if (moved) { x.save(); x.translate(off[0], off[1]); }
+    drawCardStroke(x, o);
+    if (moved) x.restore();
+  }
+  if (live && live.pts) {
+    if (live.kind === 'hl') { x.globalAlpha = uiIsDark() ? 0.34 : 0.45; x.strokeStyle = HLC[live.c] || HLC.y; x.lineWidth = live.w; x.lineCap = 'round'; x.lineJoin = 'round'; x.stroke(polyPath(live.pts)); x.globalAlpha = 1; }
+    else fillPen(x, penPath(live.pts, live.w, live.pt, 0), live.pt, inkColorUI(live.c), 0.55);
+  }
+  const acc = uiIsDark() ? '#86a2ff' : '#2346c4';
+  if (opt && opt.poly && opt.poly.length > 2) {
+    const p = opt.poly; x.beginPath(); x.moveTo(p[0], p[1]); for (let i = 2; i < p.length; i += 2) x.lineTo(p[i], p[i + 1]); x.closePath();
+    x.fillStyle = 'rgba(35,70,196,.07)'; x.fill(); x.setLineDash([6, 5]); x.lineWidth = 1.6; x.strokeStyle = acc; x.stroke(); x.setLineDash([]);
+  }
+  if (opt && opt.bb) { const b = opt.bb, o2 = off || [0, 0]; x.setLineDash([6, 5]); x.lineWidth = 1.6; x.strokeStyle = acc; x.strokeRect(b.x0 + o2[0] - 4, b.y0 + o2[1] - 4, b.x1 - b.x0 + 8, b.y1 - b.y0 + 8); x.setLineDash([]); }
+}
+function drawCardStroke(x, o) {
+  if (o.k === 'hl') { x.globalAlpha = uiIsDark() ? 0.34 : 0.45; x.strokeStyle = HLC[o.c] || HLC.y; x.lineWidth = o.w; x.lineCap = 'round'; x.lineJoin = 'round'; x.stroke(o.path); x.globalAlpha = 1; }
+  else fillPen(x, o.path, o.pt, inkColorUI(o.c), o.ap);
 }
 
 /* ---- 노트 안: 떠 있는 카드 한 장 ---- */
@@ -2562,7 +2582,7 @@ function pruneEmptyCards(m) {
   if (!m) return; const before = cardsOf(m), after = before.filter(cardHasContent);
   if (after.length !== before.length) { m.cards = after; saveCards(m); }
 }
-function closeCardSheet() { cfFinishEdit(); cfloat.hidden = true; pruneEmptyCards(note); if (note) $('#cardsCount').textContent = cardsOf(note).length || ''; }
+function closeCardSheet() { cfFinishEdit(); cfSel = null; cfloat.hidden = true; pruneEmptyCards(note); if (note) $('#cardsCount').textContent = cardsOf(note).length || ''; }
 function cfPlace() {
   const pos = loadJSON(CF_POS_KEY), w = cfloat.offsetWidth, h = cfloat.offsetHeight;
   const maxX = Math.max(0, view.vw - w - 12), maxY = Math.max(0, view.vh - h - 12);
@@ -2580,8 +2600,8 @@ function cfRender() {
   f.classList.toggle('has-ink', hasInkSide(c, 'f')); b.classList.toggle('has-ink', hasInkSide(c, 'b'));
   cfDrawInk();
   cfTag();
-  $('#cfDel').disabled = !c; $('#cfStudy').disabled = !cards.some(cardHasContent);
-  $('#cfUndoInk').hidden = !hasInkSide(c, cf.flipped ? 'b' : 'f');
+  $('#cfDel').disabled = !c; { const t = cfSel && cfSel.set.size ? '선택한 획 삭제' : '이 카드 삭제'; $('#cfDel').title = t; $('#cfDel').setAttribute('aria-label', t); } $('#cfStudy').disabled = !cards.some(cardHasContent);
+  $('#cfUndoInk').hidden = !(hasInkSide(c, cf.flipped ? 'b' : 'f') || (c && (cfHist.get(c.id) || []).length));
   $('#cardsCount').textContent = cardsOf(note).length || '';
 }
 function cfTag() {
@@ -2589,6 +2609,7 @@ function cfTag() {
   tag.append(document.createTextNode(`${pageNoOf(cf.pg)}쪽 · ` + (cf.flipped ? '뒷면' : '앞면') + ' · ' + (c ? `${cf.i + 1} / ${cards.length}` : '')));
   if (blank) tag.appendChild(el('b', null, c ? ' · 새 카드' : '새 카드'));
   else if (c.k === true) tag.append(document.createTextNode(' · 외움')); else if (c.k === false) tag.append(document.createTextNode(' · 헷갈림'));
+  if (cfSel && cfSel.set.size) tag.appendChild(el('b', null, ` · ${cfSel.set.size}획 선택`));
   $('#cardsCount').textContent = cardsOf(note).filter(cardHasContent).length || '';
 }
 function cfSetText(side, v) {
@@ -2624,7 +2645,7 @@ function cfFinishEdit() {
 }
 /* 밀어서 넘기기: 왼쪽·위 = 다음, 오른쪽·아래 = 이전 (마지막 다음은 새 카드) */
 function cfGo(dir, axis) {
-  cfFinishEdit();
+  cfFinishEdit(); cfSel = null;
   const cards = pageCards(), cur = cards[cf.i];
   let ni = cf.i + dir;
   if (ni < 0) { cfBounce(); return; }
@@ -2649,7 +2670,13 @@ let cfInk = null, cfInkData = null, cfInkFor = null;
 function cfDrawInk() {
   const c = pageCards()[cf.i], cvF = cfCard.querySelector('[data-ink="f"]'), cvB = cfCard.querySelector('[data-ink="b"]');
   const lv = cfInk && cfInk.pts ? cfInk : null;
-  const paint = ink => { drawInk(cvF, ink.f, lv && lv.side === 'f' ? lv : null); drawInk(cvB, ink.b, lv && lv.side === 'b' ? lv : null); };
+  const ov = side => {
+    const o = {};
+    if (cfSel && cfSel.side === side) { o.sel = cfSel.set; o.bb = cfSel.bb; if (cfInk && cfInk.move) o.off = cfInk.off; }
+    if (cfInk && cfInk.lasso && cfInk.side === side) o.poly = cfInk.poly;
+    return o;
+  };
+  const paint = ink => { drawInk(cvF, ink.f, lv && lv.side === 'f' ? lv : null, ov('f')); drawInk(cvB, ink.b, lv && lv.side === 'b' ? lv : null, ov('b')); };
   if (!c) { cfInkFor = null; cfInkData = { f: [], b: [], h: '' }; paint(cfInkData); return; }
   if (cfInkFor === c.id && cfInkData && cfInkData.h === (c.ih || '')) { paint(cfInkData); return; }
   const want = c.id; paint({ f: [], b: [] });
@@ -2664,10 +2691,45 @@ function cfEnsureCard() {
   if (!c) { c = newCard('', '', cf.pg); note.cards = cardsOf(note).concat([c]); cfInkFor = c.id; cfInkData = { f: [], b: [], h: '' }; }
   return c;
 }
-function cfInkErase(u, v) {
-  const c = pageCards()[cf.i]; if (!c || !cfInkData) return;
-  const side = cf.flipped ? 'b' : 'f', list = cfInkData[side], keep = list.filter(o => !strokeHitSeg(o, u, v, u, v, 12));
-  if (keep.length !== list.length) { cfInkData[side] = keep; saveCardInk(note, c, cfInkData); cfRender(); }
+/* 카드에서도 노트와 같은 도구: 펜·형광펜·지우개(획/부분)·올가미·텍스트·도형 보정·긁어서 지우기 */
+const CARD_K = 1.9;            // 노트 단위 → 카드 단위 (화면에서 같은 굵기로 보이게)
+let cfSel = null;              // { side, set:Set(stroke), bb }
+const cfHist = new Map();      // 카드별 되돌리기 기록
+const cfReady = () => { const c = pageCards()[cf.i]; return c && cfInkFor === c.id && cfInkData && cfInkData.h === (c.ih || '') ? cfInkData : null; };
+function cfPushHist(c, ink) { const h = cfHist.get(c.id) || []; h.push({ f: ink.f.slice(), b: ink.b.slice() }); if (h.length > 60) h.shift(); cfHist.set(c.id, h); }
+function cfSelBB(set) { return set.size ? unionBB([...set]) : null; }
+function cfEraseSeg(au, av, bu, bv) {
+  const c = pageCards()[cf.i], ink = cfReady(); if (!c || !ink || !cfInk) return;
+  const side = cfInk.side, r = settings.eraserW * CARD_K, partial = cfInk.mode === 'partial';
+  let changed = false; const out = [];
+  for (const o of ink[side]) {
+    if (!strokeHitSeg(o, au, av, bu, bv, r)) { out.push(o); continue; }
+    if (!cfInk.started) { cfPushHist(c, ink); cfInk.started = true; }
+    changed = true;
+    if (!partial) continue;
+    const p = densify(o.p, Math.max(1.2, r * 0.4)), tol = r + o.w * 0.35, runs = []; let cur = [];
+    for (let k = 0; k < p.length; k += 3) { if (psd(p[k], p[k + 1], au, av, bu, bv) < tol) { if (cur.length) runs.push(cur); cur = []; } else cur.push(p[k], p[k + 1], p[k + 2]); }
+    if (cur.length) runs.push(cur);
+    for (const run of runs) if (run.length >= 6) out.push(makeStroke(o.k, o.c, o.w, run, null, 0, sx(o)));
+  }
+  if (changed) { ink[side] = out; cfSel = null; saveCardInk(note, c, ink); cfRender(); }
+}
+function cfArmHold() {
+  if (!cfInk) return; clearTimeout(cfInk.holdT); if (!settings.shapeHold) return;
+  const me = cfInk;
+  me.holdT = setTimeout(() => {
+    if (cfInk !== me || me.snapped || !me.pts || me.pts.length < 12) return;
+    const sh = recognizeShape(me.pts, me.kind === 'hl'); if (!sh) return;
+    me.pts = sh; me.snapped = true; try { navigator.vibrate && navigator.vibrate(12); } catch (err) {}
+    cfDrawInk();
+  }, 520);
+}
+function cfUndo() {
+  const c = pageCards()[cf.i], ink = cfReady(); if (!c || !ink) return;
+  const h = cfHist.get(c.id);
+  if (h && h.length) { const st = h.pop(); ink.f = st.f; ink.b = st.b; }
+  else { const side = cf.flipped ? 'b' : 'f'; if (!ink[side].length) return; ink[side] = ink[side].slice(0, -1); }
+  cfSel = null; saveCardInk(note, c, ink); cfRender();
 }
 /* 펜이 카드 위에 떠 있으면 타이핑 칸을 먼저 닫는다 (안드로이드의 'S펜으로 입력칸에 쓰기'가 획을 가로채지 않도록) */
 cfCard.addEventListener('pointermove', e => { if (e.pointerType === 'pen' && !e.buttons && cf.editing) cfFinishEdit(); }, true);
@@ -2680,34 +2742,82 @@ cfCard.addEventListener('pointerdown', e => {
   diagEvent(e, true);
   const [u, v] = cfCardPt(e), side = cf.flipped ? 'b' : 'f';
   const act = penBtnAction(e);
-  if (act === 'undo') { cfInk = { id: e.pointerId, noop: true }; $('#cfUndoInk').click(); return; }
-  if (act === 'eraser' || act === 'partial' || (!act && settings.tool === 'eraser')) { cfInk = { id: e.pointerId, erase: true, side }; cfInkErase(u, v); return; }
-  cfInk = { id: e.pointerId, btn: !!act, side, pts: [u, v, e.pressure > 0 ? e.pressure : 0.4], w: (settings.penW[settings.penType] || 2.2) * 1.9, pt: settings.penType, c: settings.penColor };
-  cfDrawInk();
+  if (act === 'undo') { cfInk = { id: e.pointerId, noop: true }; cfUndo(); return; }
+  let tool = settings.tool, mode = settings.eraserMode;
+  if (act === 'eraser' || act === 'partial') { tool = 'eraser'; mode = act === 'partial' ? 'partial' : 'stroke'; }
+  else if (act === 'lasso') tool = 'lasso'; else if (act === 'hl') tool = 'hl';
+  const base = { id: e.pointerId, side, btn: !!act, sx0: e.clientX, sy0: e.clientY };
+  if (tool === 'eraser') { cfInk = Object.assign(base, { erase: true, mode, last: [u, v] }); cfEraseSeg(u, v, u, v); return; }
+  if (tool === 'lasso') {
+    const b = cfSel && cfSel.side === side ? cfSel.bb : null;
+    if (b && u >= b.x0 - 8 && u <= b.x1 + 8 && v >= b.y0 - 8 && v <= b.y1 + 8) { cfInk = Object.assign(base, { move: true, u0: u, v0: v, off: [0, 0] }); return; }
+    cfSel = null; cfInk = Object.assign(base, { lasso: true, poly: [u, v] }); cfRender(); return;
+  }
+  if (tool === 'text') { cfInk = Object.assign(base, { tap: true }); return; }
+  cfSel = null;
+  const hl = tool === 'hl';
+  cfInk = Object.assign(base, {
+    kind: hl ? 'hl' : 'pen', pts: [u, v, e.pressure > 0 ? e.pressure : 0.4],
+    w: (hl ? settings.hlW : (settings.penW[settings.penType] || 2.2)) * CARD_K,
+    pt: hl ? null : settings.penType, c: hl ? settings.hlColor : settings.penColor, hold: [e.clientX, e.clientY]
+  });
+  cfArmHold(); cfDrawInk();
 }, true);
 /* 이동·떼기는 창 전체에서 받는다: 펜이 카드 밖으로 살짝 나가도, 대상이 바뀌어도 획이 이어진다 */
 function cfInkMove(e) {
   if (!cfInk || e.pointerId !== cfInk.id) return;
   e.stopImmediatePropagation(); diagEvent(e, false);
   if (cfInk.noop) return;
-  if (!cfInk.erase && !cfInk.btn && isEraseButton(e)) { const s0 = cfInk; cfInk = { id: s0.id, erase: true, side: s0.side }; if (s0.pts.length / 3 > 8) cfCommitStroke(s0, false); else cfDrawInk(); }
+  if (cfInk.tap) { if (Math.hypot(e.clientX - cfInk.sx0, e.clientY - cfInk.sy0) > 8) cfInk.tapMoved = true; return; }
+  if (cfInk.kind && !cfInk.btn && isEraseButton(e)) {
+    const s0 = cfInk; clearTimeout(s0.holdT);
+    cfInk = { id: s0.id, side: s0.side, erase: true, mode: penBtnAction(e) === 'partial' ? 'partial' : 'stroke', btn: true, last: cfCardPt(e) };
+    if (s0.pts.length / 3 > 8) cfCommitStroke(s0, false); else cfDrawInk();
+  }
+  if (cfInk.move) { const [u, v] = cfCardPt(e); cfInk.off = [u - cfInk.u0, v - cfInk.v0]; cfDrawInk(); return; }
   const list = e.getCoalescedEvents ? e.getCoalescedEvents() : null;
   for (const ce of (list && list.length ? list : [e])) {
     const [u, v] = cfCardPt(ce);
     if (!isFinite(u) || !isFinite(v)) continue;
-    if (cfInk.erase) { cfInkErase(u, v); continue; }
+    if (cfInk.erase) { cfEraseSeg(cfInk.last[0], cfInk.last[1], u, v); cfInk.last = [u, v]; continue; }
+    if (cfInk.lasso) { const p = cfInk.poly; if (Math.hypot(u - p[p.length - 2], v - p[p.length - 1]) > 2) p.push(u, v); continue; }
+    if (cfInk.snapped) continue;
     const p = cfInk.pts, n = p.length;
     if (Math.hypot(u - p[n - 3], v - p[n - 2]) < 0.6) continue;
     p.push(u, v, p[n - 1] + ((ce.pressure > 0 ? ce.pressure : p[n - 1]) - p[n - 1]) * 0.5);
   }
+  if (cfInk.kind && Math.hypot(e.clientX - cfInk.hold[0], e.clientY - cfInk.hold[1]) > 4) { cfInk.hold = [e.clientX, e.clientY]; cfArmHold(); }
   if (!cfInk.erase) cfDrawInk();
 }
 async function cfInkEnd(e, cancelled) {
   if (!cfInk || e.pointerId !== cfInk.id) return;
-  e.stopImmediatePropagation(); const s0 = cfInk; cfInk = null;
+  e.stopImmediatePropagation(); const s0 = cfInk; cfInk = null; clearTimeout(s0.holdT);
   if (s0.erase || s0.noop) return;
-  if (!cancelled) { const [u, v] = cfCardPt(e); if (isFinite(u) && isFinite(v)) { const p = s0.pts, n = p.length; if (Math.hypot(u - p[n - 3], v - p[n - 2]) > 0.3) p.push(u, v, p[n - 1]); } }
-  await cfCommitStroke(s0, settings.scribble);
+  if (s0.tap) { if (!s0.tapMoved && !cancelled) cfEdit(s0.side); return; }
+  const c = pageCards()[cf.i], ink = cfReady();
+  if (s0.move) {
+    const [du, dv] = s0.off;
+    if (c && ink && cfSel && Math.hypot(du, dv) > 0.5) {
+      cfPushHist(c, ink);
+      const moved = new Set();
+      ink[s0.side] = ink[s0.side].map(o => { if (!cfSel.set.has(o)) return o; const p = o.p.slice(); for (let k = 0; k < p.length; k += 3) { p[k] += du; p[k + 1] += dv; } const n2 = makeStroke(o.k, o.c, o.w, p, null, 0, sx(o)); moved.add(n2); return n2; });
+      cfSel = { side: s0.side, set: moved, bb: cfSelBB(moved) };
+      saveCardInk(note, c, ink);
+    }
+    cfRender(); return;
+  }
+  if (s0.lasso) {
+    const set = new Set();
+    if (ink && s0.poly.length >= 8) for (const o of ink[s0.side]) {
+      const n = o.p.length / 3, step = Math.max(1, Math.floor(n / 40)); let inn = 0, tot = 0;
+      for (let k = 0; k < n; k += step) { tot++; if (pointInPoly(o.p[k * 3], o.p[k * 3 + 1], s0.poly)) inn++; }
+      if (inn / tot >= 0.5) set.add(o);
+    }
+    cfSel = set.size ? { side: s0.side, set, bb: cfSelBB(set) } : null;
+    cfRender(); return;
+  }
+  if (!cancelled && !s0.snapped) { const [u, v] = cfCardPt(e); if (isFinite(u) && isFinite(v)) { const p = s0.pts, n = p.length; if (Math.hypot(u - p[n - 3], v - p[n - 2]) > 0.3) p.push(u, v, p[n - 1]); } }
+  await cfCommitStroke(s0, settings.scribble && s0.kind === 'pen' && !s0.snapped);
 }
 async function cfCommitStroke(s0, allowScribble) {
   const m = note, c = cfEnsureCard();
@@ -2715,16 +2825,17 @@ async function cfCommitStroke(s0, allowScribble) {
   cfInkFor = c.id; cfInkData = ink;
   if (allowScribble) {
     const tg = scribbleTargets(s0.pts, ink[s0.side]);
-    if (tg) { const gone = new Set(tg); ink[s0.side] = ink[s0.side].filter(o => !gone.has(o)); saveCardInk(m, c, ink); if (note === m) cfRender(); toast(`${tg.length}획 지웠어요`); return; }
+    if (tg) { cfPushHist(c, ink); const gone = new Set(tg); ink[s0.side] = ink[s0.side].filter(o => !gone.has(o)); saveCardInk(m, c, ink); if (note === m) cfRender(); toast(`${tg.length}획 지웠어요`); return; }
   }
-  ink[s0.side] = ink[s0.side].concat([makeStroke('pen', s0.c, s0.w, s0.pts, null, 0, { pt: s0.pt })]);
-  if (!saveCardInk(m, c, ink)) ink[s0.side].pop();
+  cfPushHist(c, ink);
+  ink[s0.side] = ink[s0.side].concat([makeStroke(s0.kind || 'pen', s0.c, s0.w, s0.pts, null, 0, s0.kind === 'hl' ? null : { pt: s0.pt })]);
+  if (!saveCardInk(m, c, ink)) { ink[s0.side].pop(); const h = cfHist.get(c.id); if (h) h.pop(); }
   if (note === m) cfRender();
 }
 window.addEventListener('pointermove', cfInkMove, true);
 window.addEventListener('pointerup', e => cfInkEnd(e, false), true);
 window.addEventListener('pointercancel', e => cfInkEnd(e, true), true);
-$('#cfUndoInk').onclick = () => { const c = pageCards()[cf.i], side = cf.flipped ? 'b' : 'f'; if (!c || !cfInkData || !cfInkData[side].length) return; cfInkData[side] = cfInkData[side].slice(0, -1); saveCardInk(note, c, cfInkData); cfRender(); };
+$('#cfUndoInk').onclick = cfUndo;
 $('#cfType').onclick = () => cfEdit(cf.flipped ? 'b' : 'f');
 
 cfCard.addEventListener('pointerdown', e => {
@@ -2772,11 +2883,13 @@ $('#cfHead').addEventListener('pointerup', () => {
   saveJSON(CF_POS_KEY, { x: clamp((cfloat.offsetLeft - 12) / maxX, 0, 1), y: clamp((cfloat.offsetTop - 12) / maxY, 0, 1) });
 });
 cfloat.addEventListener('pointerdown', e => e.stopPropagation());
-$('#cfFlip').onclick = () => { cfFinishEdit(); cf.flipped = !cf.flipped; cfRender(); };
+$('#cfFlip').onclick = () => { cfFinishEdit(); cfSel = null; cf.flipped = !cf.flipped; cfRender(); };
 $('#cfClose').onclick = closeCardSheet;
 $('#cfStudy').onclick = () => { cfFinishEdit(); const list = pageCards().filter(cardHasContent); if (note && list.length) startStudy(list.map(c => ({ nid: note.id, cid: c.id })), `${note.title || '이 노트'} · ${pageNoOf(cf.pg)}쪽`); };
 $('#cfDel').onclick = () => {
   cfFinishEdit(); const m = note, c = pageCards()[cf.i]; if (!c) return;
+  const ink0 = cfReady();
+  if (cfSel && cfSel.set.size && ink0) { cfPushHist(c, ink0); ink0[cfSel.side] = ink0[cfSel.side].filter(o => !cfSel.set.has(o)); const n = cfSel.set.size; cfSel = null; saveCardInk(m, c, ink0); cfRender(); toast(`${n}획 지웠어요`, '되돌리기', cfUndo); return; }
   const idx = cardsOf(m).indexOf(c); m.cards = cardsOf(m).filter(x => x !== c); saveCards(m); cfRender();
   toast('카드를 지웠어요', '되돌리기', () => { const arr = cardsOf(m).slice(); arr.splice(Math.min(idx, arr.length), 0, c); m.cards = arr; saveCards(m); if (note === m) { cf.i = Math.max(0, pageCards().indexOf(c)); refreshCardUI(); } });
 };
